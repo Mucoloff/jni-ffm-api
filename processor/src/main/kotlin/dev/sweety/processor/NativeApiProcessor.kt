@@ -55,6 +55,7 @@ class NativeApiProcessor(
 ) : SymbolProcessor {
 
     private var done = false
+    private var rustExtras: List<String> = emptyList()
 
     /** Custom engine-layer strategies contributed by plugins on the KSP classpath. */
     private val strategies: List<MarshalStrategy> =
@@ -69,10 +70,11 @@ class NativeApiProcessor(
 
     override fun process(resolver: Resolver): List<KSAnnotated> {
         if (done) return emptyList()
+        rustExtras = processStructsAndTables(resolver, codeGen, logger)
         val symbols = resolver.getSymbolsWithAnnotation(NativeApi::class.qualifiedName!!)
             .filterIsInstance<KSClassDeclaration>()
             .toList()
-        if (symbols.isEmpty()) return emptyList()
+        if (symbols.isEmpty() && rustExtras.isEmpty()) return emptyList()
         done = true
         for (iface in symbols) handle(iface)
         return emptyList()
@@ -157,7 +159,7 @@ class NativeApiProcessor(
             .replace("%pkg%", pkg)
             .replace("%fields%", join(ffm) { "    private final MethodHandle mh_${it.name};" })
             .replace("%inits%", join(ffm) {
-                "        this.mh_${it.name} = down(lib, \"${it.cabi!!.value}\", ${it.functionDescriptor()});"
+                "        this.mh_${it.name} = down(lib, \"${it.cabi!!.value}\", ${it.functionDescriptor()}, ${it.cabi!!.critical});"
             })
             .replace("%wrappers%", join(ffm) {
                 "    public ${it.segmentReturn()} ${it.name}(${it.segmentParams()}) {\n" +
@@ -224,23 +226,23 @@ class NativeApiProcessor(
         val holder = holders[names.indexOf("Cpp")]
 
         fun cParam(k: Kind) = when (k) {
-            Kind.PTR -> "void*"; Kind.LONG -> "size_t"; Kind.INT -> "int32_t"; Kind.BYTE -> "uint8_t"
+            Kind.PTR -> "void*"; Kind.LONG -> "size_t"; Kind.INT -> "int32_t"; Kind.SHORT -> "int16_t"; Kind.BYTE -> "uint8_t"
             Kind.DOUBLE -> "double"; Kind.FLOAT -> "float"
             else -> error("cParam $k")
         }
         fun cRet(k: Kind) = when (k) {
-            Kind.VOID -> "void"; Kind.PTR -> "void*"; Kind.LONG -> "uint64_t"; Kind.INT -> "int32_t"; Kind.BYTE -> "uint8_t"
+            Kind.VOID -> "void"; Kind.PTR -> "void*"; Kind.LONG -> "uint64_t"; Kind.INT -> "int32_t"; Kind.SHORT -> "int16_t"; Kind.BYTE -> "uint8_t"
             Kind.DOUBLE -> "double"; Kind.FLOAT -> "float"
             else -> error("cRet $k")
         }
         fun jniType(k: Kind) = when (k) {
-            Kind.PTR, Kind.LONG -> "jlong"; Kind.INT -> "jint"; Kind.BYTE -> "jbyte"
+            Kind.PTR, Kind.LONG -> "jlong"; Kind.INT -> "jint"; Kind.SHORT -> "jshort"; Kind.BYTE -> "jbyte"
             Kind.DOUBLE -> "jdouble"; Kind.FLOAT -> "jfloat"
             Kind.BYTE_ARRAY -> "jbyteArray"; Kind.LONG_ARRAY -> "jlongArray"; Kind.VOID -> "void"
         }
         fun callArg(k: Kind, v: String) = when (k) {
             Kind.PTR -> "reinterpret_cast<void*>($v)"; Kind.LONG -> "static_cast<size_t>($v)"
-            Kind.INT -> "static_cast<int32_t>($v)"; Kind.BYTE -> "static_cast<uint8_t>($v)"
+            Kind.INT -> "static_cast<int32_t>($v)"; Kind.SHORT -> "static_cast<int16_t>($v)"; Kind.BYTE -> "static_cast<uint8_t>($v)"
             Kind.DOUBLE -> "static_cast<double>($v)"; Kind.FLOAT -> "static_cast<float>($v)"
             else -> error("callArg $k")
         }
@@ -320,12 +322,12 @@ class NativeApiProcessor(
         val holder = holders[names.indexOf("Rust")]
 
         fun jniType(k: Kind) = when (k) {
-            Kind.PTR, Kind.LONG -> "jlong"; Kind.INT -> "jint"; Kind.BYTE -> "jbyte"
+            Kind.PTR, Kind.LONG -> "jlong"; Kind.INT -> "jint"; Kind.SHORT -> "jshort"; Kind.BYTE -> "jbyte"
             Kind.DOUBLE -> "jdouble"; Kind.FLOAT -> "jfloat"
             else -> error("rust jni type $k")
         }
         fun callArg(k: Kind, v: String) = when (k) {
-            Kind.PTR -> "$v as *mut c_void"; Kind.LONG -> "$v as usize"; Kind.INT -> "$v as i32"; Kind.BYTE -> "$v as u8"
+            Kind.PTR -> "$v as *mut c_void"; Kind.LONG -> "$v as usize"; Kind.INT -> "$v as i32"; Kind.SHORT -> "$v as i16"; Kind.BYTE -> "$v as u8"
             Kind.DOUBLE -> "$v as f64"; Kind.FLOAT -> "$v as f32"
             else -> error("rust arg $k")
         }
@@ -389,6 +391,11 @@ class NativeApiProcessor(
         sb.appendLine("    if env.register_native_methods(&cls, &registrations()).is_err() { return -1; }")
         sb.appendLine("    JNI_VERSION_24 as jint")
         sb.appendLine("}")
+
+        if (rustExtras.isNotEmpty()) {
+            sb.appendLine()
+            rustExtras.forEach { sb.appendLine(it).appendLine() }
+        }
 
         val out = Path.of(path)
         out.parent?.let { Files.createDirectories(it) }
@@ -493,6 +500,7 @@ class NativeApiProcessor(
             Kind.PTR -> "return (MemorySegment) $invoke;"
             Kind.LONG -> "return (long) $invoke;"
             Kind.INT -> "return (int) $invoke;"
+            Kind.SHORT -> "return (short) $invoke;"
             Kind.BYTE -> "return (byte) $invoke;"
             Kind.DOUBLE -> "return (double) $invoke;"
             Kind.FLOAT -> "return (float) $invoke;"
@@ -545,6 +553,7 @@ class NativeApiProcessor(
             "kotlin.Unit" -> Kind.VOID
             "kotlin.Long", "java.lang.Long" -> Kind.LONG
             "kotlin.Int", "java.lang.Integer" -> Kind.INT
+            "kotlin.Short", "java.lang.Short" -> Kind.SHORT
             "kotlin.Byte", "java.lang.Byte" -> Kind.BYTE
             "kotlin.Double", "java.lang.Double" -> Kind.DOUBLE
             "kotlin.Float", "java.lang.Float" -> Kind.FLOAT
@@ -643,9 +652,11 @@ class NativeApiProcessor(
             %inits%
                 }
 
-                private static MethodHandle down(SymbolLookup lib, String name, FunctionDescriptor fd) {
-                    return LINKER.downcallHandle(
-                            lib.find(name).orElseThrow(() -> new IllegalStateException("missing symbol " + name)), fd);
+                private static MethodHandle down(SymbolLookup lib, String name, FunctionDescriptor fd, boolean critical) {
+                    MemorySegment sym = lib.find(name).orElseThrow(() -> new IllegalStateException("missing symbol " + name));
+                    return critical
+                            ? LINKER.downcallHandle(sym, fd, Linker.Option.critical(false))
+                            : LINKER.downcallHandle(sym, fd);
                 }
 
                 private static RuntimeException wrap(Throwable t) {
@@ -684,6 +695,13 @@ class NativeApiProcessor(
                     return switch (binding) {
                         case JNI -> JniBindings.of(backend);
                         case FFM -> new FfmBindings(backend);
+                        case DUAL -> {
+                            try {
+                                yield new FfmBindings(backend);
+                            } catch (Throwable ignored) {
+                                yield JniBindings.of(backend);
+                            }
+                        }
                     };
                 }
 
@@ -698,7 +716,7 @@ class NativeApiProcessor(
             import dev.sweety.Binding;
             import %iface%;
             import %session%;
-            import dev.sweety.math.pool.ObjectPool;
+            import dev.sweety.mem.NativeObjectPool;
             import org.jetbrains.annotations.NotNull;
             import java.lang.foreign.MemorySegment;
 
@@ -708,13 +726,13 @@ class NativeApiProcessor(
                 protected final Backend backend;
                 protected final B bindings;
                 private final Binding binding;
-                protected final ObjectPool<Session> sessions;
+                protected final NativeObjectPool<Session> sessions;
 
                 protected %base%(B bindings, Backend backend, Binding binding) {
                     this.bindings = bindings;
                     this.backend = backend;
                     this.binding = binding;
-                    this.sessions = ObjectPool.threadLocal(() -> new Session(bindings.%create%()))
+                    this.sessions = NativeObjectPool.threadLocal(() -> new Session(bindings.%create%()))
                             .reset(Session::%reset%)
                             .onDiscard(Session::%free%)
                             .maxSize(%poolSize%)
@@ -797,6 +815,13 @@ class NativeApiProcessor(
                     return switch (binding) {
                         case JNI -> new %jniFqn%(backend);
                         case FFM -> new %ffmFqn%(backend);
+                        case DUAL -> {
+                            try {
+                                yield new %ffmFqn%(backend);
+                            } catch (Throwable ignored) {
+                                yield new %jniFqn%(backend);
+                            }
+                        }
                     };
                 }
             }

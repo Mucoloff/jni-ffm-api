@@ -12,6 +12,7 @@ plugins {
 
 rootProject.name = "nativegen"
 
+/*
 if (gradle.parent == null) {
     includeBuild("../sweety") {
         dependencySubstitution {
@@ -20,6 +21,7 @@ if (gradle.parent == null) {
         }
     }
 }
+*/
 
 
 include("annotations", "processor", "nativegen-runtime", "nativegen-spi", "fnv-plugin")

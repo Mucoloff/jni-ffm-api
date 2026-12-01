@@ -1,54 +1,54 @@
 package dev.sweety.mem;
 
-import dev.sweety.data.buffer.panama.SegmentBuffer;
-import dev.sweety.data.buffer.panama.SegmentBufferAllocator;
-import dev.sweety.math.pool.Acquire;
-import dev.sweety.math.pool.Release;
-
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.util.ArrayDeque;
+import java.util.Deque;
 
 /**
- * Pool of reusable off-heap {@link MemorySegment}s delegating to Sweety's
- * {@link SegmentBufferAllocator#POOLED}.
+ * Reusable off-heap memory segment pool.
  */
 public final class SegmentPool {
-    private final SegmentBufferAllocator allocator;
     private final int defaultSize;
+    private final ThreadLocal<Deque<MemorySegment>> pool = ThreadLocal.withInitial(ArrayDeque::new);
 
     public SegmentPool(int defaultSize, int maxPerThread) {
         this.defaultSize = defaultSize;
-        this.allocator = SegmentBufferAllocator.POOLED;
     }
 
-    @Acquire
     public Lease acquire() {
         return acquire(defaultSize);
     }
 
-    @Acquire
     public Lease acquire(int minSize) {
-        return new Lease(allocator.buffer(minSize));
+        Deque<MemorySegment> deque = pool.get();
+        MemorySegment seg = deque.poll();
+        if (seg == null || seg.byteSize() < minSize) {
+            seg = Arena.ofAuto().allocate(minSize);
+        }
+        return new Lease(seg, pool);
     }
 
     public static final class Lease implements AutoCloseable {
-        private final SegmentBuffer buffer;
+        private final MemorySegment segment;
+        private final ThreadLocal<Deque<MemorySegment>> owner;
 
-        private Lease(SegmentBuffer buffer) {
-            this.buffer = buffer;
+        private Lease(MemorySegment segment, ThreadLocal<Deque<MemorySegment>> owner) {
+            this.segment = segment;
+            this.owner = owner;
         }
 
         public MemorySegment segment() {
-            return buffer.segment();
+            return segment;
         }
 
-        public int capacity() {
-            return buffer.capacity();
+        public long capacity() {
+            return segment.byteSize();
         }
 
-        @Release
         @Override
         public void close() {
-            buffer.release();
+            owner.get().offer(segment);
         }
     }
 }

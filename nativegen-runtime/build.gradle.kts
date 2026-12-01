@@ -14,7 +14,6 @@ publishing {
         create<MavenPublication>("maven") { from(components["java"]) }
     }
 }
-<<<<<<< HEAD
 
 // Runtime support shared by every project using the framework: binding/backend
 // selection, native library loading, off-heap memory helpers and object pooling.
@@ -25,5 +24,3 @@ dependencies {
 }
 
 
-=======
->>>>>>> wip/mac-local

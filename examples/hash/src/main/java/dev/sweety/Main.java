@@ -18,8 +18,8 @@ public class Main {
         byte[] msg = "the quick brown fox".getBytes(StandardCharsets.UTF_8);
 
         Long reference = null;
-        for (Binding binding : Binding.getEntries()) {
-            for (Backend backend : Backend.getEntries()) {
+        for (Binding binding : Binding.values()) {
+            for (Backend backend : Backend.values()) {
                 try {
                     long h = exercise(HashEngine.of(binding, backend), msg);
                     System.out.printf("%-4s %-4s -> 0x%016x%n", binding, backend, h);

@@ -4,10 +4,11 @@ val hash = project(":examples:hash")
 val nativeOutputDir = hash.layout.buildDirectory.dir("natives").get().asFile
 
 val cargoPath: String = listOf(
+    "/usr/bin/cargo",
     "/usr/local/bin/cargo",
     "${System.getenv("HOME")}/.cargo/bin/cargo"
 ).firstOrNull { File(it).exists() } ?: "cargo"
-val cargoAvailable = File(cargoPath).exists()
+val cargoAvailable = File(cargoPath).exists() || cargoPath == "cargo"
 
 // The framework processor generates the whole Rust JNI surface into src/generated/
 // during :examples:hash:kspKotlin; cargo just compiles it (lib.rs include!s it).

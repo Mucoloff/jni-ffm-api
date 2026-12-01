@@ -26,6 +26,8 @@ private fun alignUp(v: Long, align: Int): Long {
     return (v + a - 1) / a * a
 }
 
+private fun isPowerOfTwo(n: Int): Boolean = n > 0 && (n and (n - 1)) == 0
+
 internal fun processStructsAndTables(
     resolver: Resolver,
     codeGen: CodeGenerator,
@@ -37,7 +39,10 @@ internal fun processStructsAndTables(
         .filterIsInstance<KSClassDeclaration>()
         .toList()
     for (cls in structs) {
-        rustBlocks += emitNativeStruct(cls, codeGen, logger)
+        val block = emitNativeStruct(cls, codeGen, logger)
+        if (block != null) {
+            rustBlocks += block
+        }
     }
 
     val tableHolders = (
@@ -47,7 +52,7 @@ internal fun processStructsAndTables(
         .filterIsInstance<KSClassDeclaration>()
         .distinctBy { it.qualifiedName?.asString() }
     for (cls in tableHolders) {
-        rustBlocks += emitComptimeTables(cls, codeGen)
+        rustBlocks += emitComptimeTables(cls, codeGen, logger)
     }
 
     return rustBlocks
@@ -57,11 +62,16 @@ private fun emitNativeStruct(
     cls: KSClassDeclaration,
     codeGen: CodeGenerator,
     logger: KSPLogger,
-): String {
+): String? {
     val pkg = cls.packageName.asString()
     val name = cls.simpleName.asString()
     val ann = cls.annotations.first { it.shortName.asString() == "NativeStruct" }
     val requestedAlign = (ann.arguments.firstOrNull { it.name?.asString() == "align" }?.value as? Int) ?: 8
+
+    if (!isPowerOfTwo(requestedAlign)) {
+        logger.error("@NativeStruct align must be a power of two, got $requestedAlign", cls)
+        return null
+    }
 
     val fields = mutableListOf<FieldLayout>()
     var cursor = 0L
@@ -142,7 +152,9 @@ $accessorsJava
 }
 """.trimIndent() + "\n"
 
-    codeGen.createNewFile(Dependencies(false), pkg, "${name}Layout", "java")
+    val ksFile = cls.containingFile
+    val deps = if (ksFile != null) Dependencies(false, ksFile) else Dependencies(false)
+    codeGen.createNewFile(deps, pkg, "${name}Layout", "java")
         .use { it.write(javaSrc.toByteArray()) }
 
     val rustFields = fields.joinToString("\n") { "    pub ${it.name}: ${it.rustType}," }
@@ -164,7 +176,35 @@ $rustAsserts
 """.trimIndent()
 }
 
-private fun emitComptimeTables(cls: KSClassDeclaration, codeGen: CodeGenerator): String {
+private fun formatFloatJava(v: Float): String = when {
+    v.isNaN() -> "Float.NaN"
+    v == Float.POSITIVE_INFINITY -> "Float.POSITIVE_INFINITY"
+    v == Float.NEGATIVE_INFINITY -> "Float.NEGATIVE_INFINITY"
+    else -> "${v}f"
+}
+
+private fun formatFloatRust(v: Float): String = when {
+    v.isNaN() -> "f32::NAN"
+    v == Float.POSITIVE_INFINITY -> "f32::INFINITY"
+    v == Float.NEGATIVE_INFINITY -> "f32::NEG_INFINITY"
+    else -> "${v}f32"
+}
+
+private fun formatDoubleJava(v: Double): String = when {
+    v.isNaN() -> "Double.NaN"
+    v == Double.POSITIVE_INFINITY -> "Double.POSITIVE_INFINITY"
+    v == Double.NEGATIVE_INFINITY -> "Double.NEGATIVE_INFINITY"
+    else -> "$v"
+}
+
+private fun formatDoubleRust(v: Double): String = when {
+    v.isNaN() -> "f64::NAN"
+    v == Double.POSITIVE_INFINITY -> "f64::INFINITY"
+    v == Double.NEGATIVE_INFINITY -> "f64::NEG_INFINITY"
+    else -> "${v}f64"
+}
+
+private fun emitComptimeTables(cls: KSClassDeclaration, codeGen: CodeGenerator, logger: KSPLogger): String {
     val pkg = cls.packageName.asString()
     val name = cls.simpleName.asString()
 
@@ -200,12 +240,14 @@ private fun emitComptimeTables(cls: KSClassDeclaration, codeGen: CodeGenerator):
                 rustConsts.appendLine("pub const $tableName: [i64; ${longs.size}] = [${longs.joinToString(", ")}];")
             }
             floats.isNotEmpty() -> {
-                javaConsts.appendLine("    public static final float[] $tableName = { ${floats.joinToString(", ") { "${it}f" }} };")
-                rustConsts.appendLine("pub const $tableName: [f32; ${floats.size}] = [${floats.joinToString(", ")}];")
+                val fList = floats.map { (it as Number).toFloat() }
+                javaConsts.appendLine("    public static final float[] $tableName = { ${fList.joinToString(", ") { formatFloatJava(it) }} };")
+                rustConsts.appendLine("pub const $tableName: [f32; ${fList.size}] = [${fList.joinToString(", ") { formatFloatRust(it) }}];")
             }
             doubles.isNotEmpty() -> {
-                javaConsts.appendLine("    public static final double[] $tableName = { ${doubles.joinToString(", ")} };")
-                rustConsts.appendLine("pub const $tableName: [f64; ${doubles.size}] = [${doubles.joinToString(", ")}];")
+                val dList = doubles.map { (it as Number).toDouble() }
+                javaConsts.appendLine("    public static final double[] $tableName = { ${dList.joinToString(", ") { formatDoubleJava(it) }} };")
+                rustConsts.appendLine("pub const $tableName: [f64; ${dList.size}] = [${dList.joinToString(", ") { formatDoubleRust(it) }}];")
             }
         }
     }
@@ -220,7 +262,9 @@ $javaConsts
 }
 """.trimIndent() + "\n"
 
-    codeGen.createNewFile(Dependencies(false), pkg, "${name}Tables", "java")
+    val ksFile = cls.containingFile
+    val deps = if (ksFile != null) Dependencies(false, ksFile) else Dependencies(false)
+    codeGen.createNewFile(deps, pkg, "${name}Tables", "java")
         .use { it.write(javaSrc.toByteArray()) }
 
     return rustConsts.toString().trimEnd()

@@ -29,6 +29,9 @@ class NativegenRustPlugin : Plugin<Project> {
             description = "Build the Rust native library"
             dependsOn("kspKotlin")
             workingDir = rustDir
+            inputs.dir(file("native/rust/src"))
+            inputs.file(file("native/rust/Cargo.toml"))
+            outputs.dir(nativeOut)
             commandLine(cargo, "build", "--release")
             onlyIf { File(cargo).exists() || cargo == "cargo" }
             doLast {

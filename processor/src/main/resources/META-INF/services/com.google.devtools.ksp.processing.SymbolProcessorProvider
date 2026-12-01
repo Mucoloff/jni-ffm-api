@@ -1,1 +1,4 @@
 dev.sweety.processor.NativeApiProcessorProvider
+dev.sweety.processor.NativeHandleProcessorProvider
+dev.sweety.processor.PoolBorrowKspProcessorProvider
+dev.sweety.processor.SumTypeKspProcessorProvider

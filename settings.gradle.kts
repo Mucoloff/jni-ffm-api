@@ -12,7 +12,7 @@ plugins {
 
 rootProject.name = "nativegen"
 
-include("annotations", "processor", "nativegen-runtime", "nativegen-spi", "fnv-plugin")
+include("annotations", "sweety-ksp-core", "processor", "nativegen-runtime", "nativegen-spi", "fnv-plugin")
 include("native:cpp", "native:rust")
 include("examples:hash", "examples:mathops", "examples:buffer")
 

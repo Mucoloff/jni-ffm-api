@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 
 public final class NativeLib {
+    private static final String VERSION = "0.1.4";
     private static final Set<Backend> loaded = EnumSet.noneOf(Backend.class);
     private static final Map<Backend, Path> resolvedPaths = new EnumMap<>(Backend.class);
     private static final Map<Backend, Boolean> availability = new EnumMap<>(Backend.class);
@@ -65,7 +66,7 @@ public final class NativeLib {
      * <ol>
      *   <li>Explicit path from {@code sweety.natives.dir} or {@code SWEETY_NATIVES_DIR}</li>
      *   <li>Directories listed in {@code java.library.path}</li>
-     *   <li>Common workspace dev paths (target/release, build/natives)</li>
+     *   <li>Common workspace dev paths (target/release, build/natives, cmake-build)</li>
      *   <li>Embedded JAR resource under {@code /natives/{os}-{arch}/{libName}}</li>
      * </ol>
      */
@@ -100,11 +101,14 @@ public final class NativeLib {
             }
         }
 
-        // 3. Local dev paths (Cargo & Gradle build directories)
+        // 3. Local dev paths (Cargo & CMake & Gradle build directories)
         String[] devPaths = new String[]{
                 "native/rust/target/release/" + fileName,
                 "../sweety-native/native/rust/target/release/" + fileName,
                 "../../sweety-native/native/rust/target/release/" + fileName,
+                "native/cpp/cmake-build/" + fileName,
+                "../sweety-native/native/cpp/cmake-build/" + fileName,
+                "../../sweety-native/native/cpp/cmake-build/" + fileName,
                 "build/natives/" + fileName,
                 "../sweety-native/build/natives/" + fileName
         };
@@ -135,7 +139,8 @@ public final class NativeLib {
             if (in == null) {
                 return null;
             }
-            Path cacheDir = Paths.get(System.getProperty("user.home"), ".sweety", "natives", os + "-" + arch);
+            long pid = ProcessHandle.current().pid();
+            Path cacheDir = Paths.get(System.getProperty("user.home"), ".sweety", "natives", VERSION, os + "-" + arch, String.valueOf(pid));
             Files.createDirectories(cacheDir);
             Path targetFile = cacheDir.resolve(fileName);
 

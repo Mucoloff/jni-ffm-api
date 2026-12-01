@@ -24,12 +24,33 @@ object Scaffold {
     // --- C++ --------------------------------------------------------------------------------
 
     private fun cParam(k: String) = when (k) {
-        "ptr" -> "void*"; "long" -> "size_t"; "int" -> "int32_t"; "byte" -> "uint8_t"; else -> "void*"
+        "ptr" -> "void*"
+        "long" -> "int64_t"
+        "int" -> "int32_t"
+        "short" -> "int16_t"
+        "byte" -> "uint8_t"
+        "float" -> "float"
+        "double" -> "double"
+        else -> "void*"
     }
     private fun cRet(k: String) = when (k) {
-        "void" -> "void"; "ptr" -> "void*"; "long" -> "uint64_t"; "int" -> "int32_t"; "byte" -> "uint8_t"; else -> "void"
+        "void" -> "void"
+        "ptr" -> "void*"
+        "long" -> "uint64_t"
+        "int" -> "int32_t"
+        "short" -> "int16_t"
+        "byte" -> "uint8_t"
+        "float" -> "float"
+        "double" -> "double"
+        else -> "void"
     }
-    private fun cDefault(k: String) = when (k) { "void" -> ""; "ptr" -> "return nullptr;"; else -> "return 0;" }
+    private fun cDefault(k: String) = when (k) {
+        "void" -> ""
+        "ptr" -> "return nullptr;"
+        "float" -> "return 0.0f;"
+        "double" -> "return 0.0;"
+        else -> "return 0;"
+    }
 
     fun cppCabi(descriptor: File): String = buildString {
         appendLine("// Hand-written native core: fill in the bodies. Generated stub (idempotent).")
@@ -65,12 +86,33 @@ object Scaffold {
     // --- Rust -------------------------------------------------------------------------------
 
     private fun rParam(k: String) = when (k) {
-        "ptr" -> "*mut c_void"; "long" -> "usize"; "int" -> "i32"; "byte" -> "u8"; else -> "*mut c_void"
+        "ptr" -> "*mut c_void"
+        "long" -> "usize"
+        "int" -> "i32"
+        "short" -> "i16"
+        "byte" -> "u8"
+        "float" -> "f32"
+        "double" -> "f64"
+        else -> "*mut c_void"
     }
     private fun rRet(k: String) = when (k) {
-        "void" -> ""; "ptr" -> " -> *mut c_void"; "long" -> " -> u64"; "int" -> " -> i32"; "byte" -> " -> u8"; else -> ""
+        "void" -> ""
+        "ptr" -> " -> *mut c_void"
+        "long" -> " -> u64"
+        "int" -> " -> i32"
+        "short" -> " -> i16"
+        "byte" -> " -> u8"
+        "float" -> " -> f32"
+        "double" -> " -> f64"
+        else -> ""
     }
-    private fun rDefault(k: String) = when (k) { "void" -> ""; "ptr" -> "std::ptr::null_mut()"; else -> "0" }
+    private fun rDefault(k: String) = when (k) {
+        "void" -> ""
+        "ptr" -> "std::ptr::null_mut()"
+        "float" -> "0.0f32"
+        "double" -> "0.0f64"
+        else -> "0"
+    }
 
     fun rustCabi(descriptor: File): String = buildString {
         appendLine("//! Hand-written native core: fill in the bodies. Generated stub (idempotent).")

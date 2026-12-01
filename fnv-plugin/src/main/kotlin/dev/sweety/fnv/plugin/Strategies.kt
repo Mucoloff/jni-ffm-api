@@ -104,17 +104,23 @@ class BatchStrategy : MarshalStrategy, NativeShape {
                     "        return out;\n" +
                     "    }"
 
-            "rust" -> "unsafe extern \"system\" fn $thunk<'l>(env: JNIEnv<'l>, _c: JClass<'l>, addrs: JLongArray<'l>, lens: JLongArray<'l>) -> jlong {\n" +
-                    "    let n = env.get_array_length(&addrs).unwrap_or(0);\n" +
-                    "    let mut a = vec![0i64; n as usize];\n" +
-                    "    let mut l = vec![0i64; n as usize];\n" +
-                    "    let _ = env.get_long_array_region(&addrs, 0, &mut a);\n" +
-                    "    let _ = env.get_long_array_region(&lens, 0, &mut l);\n" +
-                    "    let mut out = vec![0i64; n as usize];\n" +
-                    "    $t(a.as_ptr() as *mut c_void, l.as_ptr() as *mut c_void, out.as_mut_ptr() as *mut c_void, n as usize);\n" +
-                    "    let arr = env.new_long_array(n).unwrap();\n" +
-                    "    let _ = env.set_long_array_region(&arr, 0, &out);\n" +
-                    "    arr.into_raw() as jlong\n}"
+            "rust" -> "unsafe extern \"system\" fn $thunk<'l>(env: JNIEnv<'l>, _c: JClass<'l>, addrs: JLongArray<'l>, lens: JLongArray<'l>) -> jlongArray {\n" +
+                    "    let n_addrs = match env.get_array_length(&addrs) { Ok(len) => len as usize, Err(_) => return std::ptr::null_mut() };\n" +
+                    "    let n_lens = match env.get_array_length(&lens) { Ok(len) => len as usize, Err(_) => return std::ptr::null_mut() };\n" +
+                    "    if n_lens < n_addrs {\n" +
+                    "        return std::ptr::null_mut();\n" +
+                    "    }\n" +
+                    "    let n = n_addrs;\n" +
+                    "    let mut a = vec![0i64; n];\n" +
+                    "    let mut l = vec![0i64; n];\n" +
+                    "    if env.get_long_array_region(&addrs, 0, &mut a).is_err() { return std::ptr::null_mut(); }\n" +
+                    "    if env.get_long_array_region(&lens, 0, &mut l).is_err() { return std::ptr::null_mut(); }\n" +
+                    "    let mut out = vec![0i64; n];\n" +
+                    "    $t(a.as_ptr() as *mut c_void, l.as_ptr() as *mut c_void, out.as_mut_ptr() as *mut c_void, n);\n" +
+                    "    let arr = match env.new_long_array(n as i32) { Ok(a) => a, Err(_) => return std::ptr::null_mut() };\n" +
+                    "    if env.set_long_array_region(&arr, 0, &out).is_err() { return std::ptr::null_mut(); }\n" +
+                    "    arr.into_raw()\n" +
+                    "}"
 
             else -> error("batch: unsupported language $language")
         }
@@ -134,13 +140,19 @@ class BatchStrategy : MarshalStrategy, NativeShape {
                     "        return bindings.${method.name}(addrs, lens);\n" +
                     "    }"
         } else {
-            "    @Override\n" +
+            "    private final dev.sweety.mem.SegmentPool segmentPool = new dev.sweety.mem.SegmentPool(4096, 16);\n\n" +
+                    "    @Override\n" +
                     "    public $sig {\n" +
                     "        int n = data.length;\n" +
-                    "        try (java.lang.foreign.Arena a = java.lang.foreign.Arena.ofConfined()) {\n" +
-                    "            MemorySegment ptrs = a.allocate(java.lang.foreign.ValueLayout.ADDRESS.byteSize() * n);\n" +
-                    "            MemorySegment lensSeg = a.allocate(java.lang.foreign.ValueLayout.JAVA_LONG.byteSize() * n);\n" +
-                    "            MemorySegment out = a.allocate(java.lang.foreign.ValueLayout.JAVA_LONG.byteSize() * n);\n" +
+                    "        long ptrsSize = java.lang.foreign.ValueLayout.ADDRESS.byteSize() * n;\n" +
+                    "        long lensSize = java.lang.foreign.ValueLayout.JAVA_LONG.byteSize() * n;\n" +
+                    "        long outSize = java.lang.foreign.ValueLayout.JAVA_LONG.byteSize() * n;\n" +
+                    "        long totalSize = ptrsSize + lensSize + outSize;\n" +
+                    "        try (dev.sweety.mem.SegmentPool.Lease lease = segmentPool.acquire(totalSize)) {\n" +
+                    "            MemorySegment base = lease.segment();\n" +
+                    "            MemorySegment ptrs = base.asSlice(0, ptrsSize);\n" +
+                    "            MemorySegment lensSeg = base.asSlice(ptrsSize, lensSize);\n" +
+                    "            MemorySegment out = base.asSlice(ptrsSize + lensSize, outSize);\n" +
                     "            for (int i = 0; i < n; i++) {\n" +
                     "                ptrs.setAtIndex(java.lang.foreign.ValueLayout.ADDRESS, i, data[i]);\n" +
                     "                lensSeg.setAtIndex(java.lang.foreign.ValueLayout.JAVA_LONG, i, lens[i]);\n" +

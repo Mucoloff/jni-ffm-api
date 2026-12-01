@@ -10,7 +10,7 @@ import dev.sweety.Binding;
  */
 public class Main {
     public static void main(String[] args) {
-        for (Backend b : Backend.getEntries()) {
+        for (Backend b : Backend.values()) {
             try {
                 Bindings ffm = Bindings.of(Binding.FFM, b);
                 System.out.printf("FFM %-4s add(2,3)=%d imul(4,5)=%d neg(7)=%d%n",

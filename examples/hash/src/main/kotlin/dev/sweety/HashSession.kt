@@ -1,8 +1,5 @@
 package dev.sweety
 
-import dev.sweety.math.pool.Pooled
-import dev.sweety.math.pool.Release
-
 import java.lang.AutoCloseable
 import java.lang.foreign.MemorySegment
 
@@ -12,7 +9,6 @@ import java.lang.foreign.MemorySegment
  * Instances are pooled, so `close()` returns the session (and its native
  * handle) to a pool rather than freeing it.
  */
-@Pooled
 interface HashSession : AutoCloseable {
     /** Feed `len` bytes from a native segment into the running hash.  */
     fun update(data: MemorySegment, len: Long)
@@ -23,6 +19,5 @@ interface HashSession : AutoCloseable {
     /** Discard accumulated state, start fresh.  */
     fun reset()
 
-    @Release
     override fun close()
 }

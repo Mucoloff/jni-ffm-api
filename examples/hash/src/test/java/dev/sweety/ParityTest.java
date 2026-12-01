@@ -24,8 +24,8 @@ class ParityTest {
     @Test
     void allBindingsAndBackendsAgree() {
         List<String> ran = new ArrayList<>();
-        for (Binding binding : Binding.getEntries()) {
-            for (Backend backend : Backend.getEntries()) {
+        for (Binding binding : Binding.values()) {
+            for (Backend backend : Backend.values()) {
 
                 try {
                     HashEngine e = HashEngine.of(binding, backend);
@@ -50,6 +50,10 @@ class ParityTest {
 
             assertEquals(EXPECTED, e.hash(seg, MSG.length), tag + " segment");
             assertEquals(EXPECTED, e.hashBatch(new MemorySegment[]{seg}, new long[]{MSG.length})[0], tag + " batch");
+            long[] multi = e.hashBatch(new MemorySegment[]{seg, seg}, new long[]{MSG.length, MSG.length});
+            assertEquals(2, multi.length, tag + " batch len");
+            assertEquals(EXPECTED, multi[0], tag + " batch[0]");
+            assertEquals(EXPECTED, multi[1], tag + " batch[1]");
 
             try (HashSession s = e.open()) {
                 s.update(seg, MSG.length);

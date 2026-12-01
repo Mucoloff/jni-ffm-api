@@ -28,6 +28,11 @@ class NativegenCppPlugin : Plugin<Project> {
             group = NativegenPlugin.NATIVEGEN_GROUP
             description = "Configure the C++ native library (CMake)"
             dependsOn("kspKotlin")
+            inputs.file(file("native/cpp/CMakeLists.txt"))
+            if (descriptor.exists()) {
+                inputs.file(descriptor)
+            }
+            outputs.file(file("native/cpp/cmake-build/CMakeCache.txt"))
             commandLine(cmake, "-DJAVA_HOME=${System.getProperty("java.home")}",
                 "-B", cppBuildDir.absolutePath, "-S", cppDir.absolutePath)
         }
@@ -35,6 +40,8 @@ class NativegenCppPlugin : Plugin<Project> {
             group = NativegenPlugin.NATIVEGEN_GROUP
             description = "Build the C++ native library"
             dependsOn("configureCpp")
+            inputs.dir(cppDir)
+            outputs.dir(nativeOut)
             commandLine(cmake, "--build", cppBuildDir.absolutePath)
             doFirst { nativeOut.mkdirs() }
             doLast {

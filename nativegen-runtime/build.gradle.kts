@@ -20,8 +20,7 @@ publishing {
 // No project-specific (e.g. FNV) code lives here.
 
 dependencies {
-    api("dev.sweety.util:util-math:1.0.0")
-    api("dev.sweety.util:util-buffer-panama:1.0.0")
+    compileOnly("org.jetbrains:annotations:24.1.0")
 }
 
 

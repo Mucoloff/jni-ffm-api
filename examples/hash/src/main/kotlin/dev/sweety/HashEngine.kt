@@ -1,7 +1,5 @@
 package dev.sweety
 
-import dev.sweety.math.pool.Acquire
-
 import java.lang.foreign.MemorySegment
 
 /**
@@ -28,7 +26,6 @@ interface HashEngine {
     fun transform(data: MemorySegment, len: Long, add: Byte)
 
     /** Open a streaming digest session; close it to return resources to the pool.  */
-    @Acquire
     fun open(): HashSession
 
     /** Which binding / backend this engine uses.  */

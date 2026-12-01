@@ -12,4 +12,7 @@ import java.lang.annotation.*;
 @Target(ElementType.METHOD)
 public @interface Cabi {
     String value();
+
+    /** Opt-in to Panama FFM Linker.Option.critical(false) for zero-lock/no-alloc/no-unwind C targets. */
+    boolean critical() default false;
 }

@@ -6,5 +6,8 @@ public enum Binding {
     JNI,
 
     /** FFM / Panama: java.lang.foreign downcall handles, no JNI stubs. */
-    FFM;
+    FFM,
+
+    /** Dual: prefers FFM / Panama, falling back to JNI if FFM is unavailable. */
+    DUAL;
 }

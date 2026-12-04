@@ -227,20 +227,33 @@ class NativeApiProcessor(
         val cases = enums.indices.joinToString("\n") {
             "            case ${enums[it]} -> Holder.${enums[it]};"
         }
+        val handleClasses = enums.joinToString("\n\n") { enumName ->
+            val fields = join(ffm) {
+                "        private static final MethodHandle mh_${it.name} = down(LIB, \"${it.cabi!!.value}\", ${it.functionDescriptor()}, ${it.cabi!!.critical});"
+            }
+            "    private static final class Handles_$enumName {\n" +
+                "        private static final SymbolLookup LIB = SymbolLookup.libraryLookup(NativeLib.libraryPath(Backend.$enumName), Arena.global());\n" +
+                "$fields\n" +
+                "    }"
+        }
         val defaultBranch = if (enums.contains("CPP") && enums.contains("RUST")) "" else "\n            default -> throw new UnsupportedOperationException(\"Unsupported backend for FFM: \" + backend);"
         write(
             ksFile, pkg, "FfmBindings", "java", FFM_BINDINGS
                 .replace("%pkg%", pkg)
                 .replace("%singletons%", singletons)
                 .replace("%cases%", cases + defaultBranch)
-                .replace("%fields%", join(ffm) { "    private final MethodHandle mh_${it.name};" })
-                .replace("%inits%", join(ffm) {
-                    "        this.mh_${it.name} = down(lib, \"${it.cabi!!.value}\", ${it.functionDescriptor()}, ${it.cabi!!.critical});"
-                })
-                .replace("%wrappers%", join(ffm) {
-                    "    public ${it.segmentReturn()} ${it.name}(${it.segmentParams()}) {\n" +
+                .replace("%fields%", handleClasses)
+                .replace("%inits%", "        this.backend = backend;")
+                .replace("%wrappers%", join(ffm) { m ->
+                    val switchCases = enums.joinToString("\n") { enumName ->
+                        "                case $enumName -> { ${ffmCall(m, "Handles_$enumName.")} }"
+                    }
+                    val defaultCase = "\n                default -> throw new UnsupportedOperationException(\"Unsupported backend for FFM: \" + backend);"
+                    "    public ${m.segmentReturn()} ${m.name}(${m.segmentParams()}) {\n" +
                             "        try {\n" +
-                            "            ${ffmCall(it)}\n" +
+                            "            switch (backend) {\n" +
+                            switchCases + defaultCase + "\n" +
+                            "            }\n" +
                             "        } catch (Throwable t) {\n" +
                             "            throw wrap(t);\n" +
                             "        }\n" +
@@ -684,8 +697,8 @@ class NativeApiProcessor(
         }
     }
 
-    private fun ffmCall(m: Method): String {
-        val invoke = "mh_${m.name}.invokeExact(${m.segmentArgs()})"
+    private fun ffmCall(m: Method, prefix: String = ""): String {
+        val invoke = "${prefix}mh_${m.name}.invokeExact(${m.segmentArgs()})"
         return when (m.ret) {
             Kind.VOID -> "$invoke;"
             Kind.PTR -> "return (MemorySegment) $invoke;"
@@ -851,17 +864,18 @@ class NativeApiProcessor(
                     };
                 }
 
+                private final Backend backend;
+
             %fields%
 
                 public FfmBindings(Backend backend) {
-                    SymbolLookup lib = SymbolLookup.libraryLookup(NativeLib.libraryPath(backend), Arena.global());
             %inits%
                 }
 
                 private static MethodHandle down(SymbolLookup lib, String name, FunctionDescriptor fd, boolean critical) {
                     MemorySegment sym = lib.find(name).orElseThrow(() -> new IllegalStateException("missing symbol " + name));
                     return critical
-                            ? LINKER.downcallHandle(sym, fd, Linker.Option.critical(false))
+                            ? LINKER.downcallHandle(sym, fd, Linker.Option.critical(true))
                             : LINKER.downcallHandle(sym, fd);
                 }
 

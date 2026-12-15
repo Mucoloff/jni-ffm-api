@@ -868,7 +868,7 @@ class NativeApiProcessor(
 
             %fields%
 
-                public FfmBindings(Backend backend) {
+                private FfmBindings(Backend backend) {
             %inits%
                 }
 

@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "command": [
+    "java",
+    "/home/sweety/.local/state/agy-subagents/sweety/lanes/screen-2597897/.gemini/antigravity-cli/brain/0f4da6b9-1423-472c-bea5-a6056caeddd2/scratch/NativegenDriver.java"
+  ],
+  "lang": "java",
+  "runtime": "/usr/lib/jvm/java-25-openjdk/bin/java",
+  "base": ".",
+  "wall": 4.866981222,
+  "unprofiled": 4.600155338,
+  "hotspots": [
+    {
+      "id": "NativegenDriver.main",
+      "file": "/home/sweety/.local/state/agy-subagents/sweety/lanes/screen-2597897/.gemini/antigravity-cli/brain/0f4da6b9-1423-472c-bea5-a6056caeddd2/scratch/NativegenDriver.java",
+      "line": 2,
+      "end_line": 10,
+      "name": "main",
+      "qualname": "main",
+      "module": "NativegenDriver",
+      "kind": "function",
+      "ncalls": 0,
+      "tottime": 0.0,
+      "cumtime": 0.44245283836363636,
+      "share": 0.09090909090909091,
+      "self_share": 0.0,
+      "portability": 0.0,
+      "score": 0.0,
+      "blockers": [
+        "the entry point",
+        "declares checked exceptions",
+        "returns nothing (void)",
+        "does I/O: System.out.println, System.out",
+        "not deterministic: System.nanoTime"
+      ],
+      "warnings": [],
+      "params": [
+        {
+          "name": "args",
+          "annotation": "String[]",
+          "default": null,
+          "kwonly": false,
+          "splat": false
+        }
+      ],
+      "returns": "void",
+      "source": "    public static void main(String[] args) throws Exception {\n        long t0 = System.nanoTime();\n        int runs = 0;\n        while ((System.nanoTime() - t0) < 4_000_000_000L) {\n            dev.sweety.Main.main(args);\n            runs++;\n        }\n        System.out.println(\"NAT_RUNS=\" + runs);\n    }",
+      "calls": [],
+      "covered_by": null,
+      "owner": "NativegenDriver",
+      "records": {}
+    }
+  ],
+  "ports": {},
+  "bench": null
+}

@@ -221,11 +221,13 @@ class NativeApiProcessor(
     }
 
     private fun writeFfmBindings(ksFile: KSFile?, pkg: String, names: List<String>, enums: List<String>, ffm: List<Method>) {
-        val singletons = enums.indices.joinToString("\n") {
-            "        private static final FfmBindings ${enums[it]} = new FfmBindings(Backend.${enums[it]});"
+        val singletons = enums.indices.joinToString("\n\n") {
+            "    private static final class Holder_${enums[it]} {\n" +
+                "        private static final FfmBindings INSTANCE = new FfmBindings(Backend.${enums[it]});\n" +
+                "    }"
         }
         val cases = enums.indices.joinToString("\n") {
-            "            case ${enums[it]} -> Holder.${enums[it]};"
+            "            case ${enums[it]} -> Holder_${enums[it]}.INSTANCE;"
         }
         val handleClasses = enums.joinToString("\n\n") { enumName ->
             val fields = join(ffm) {
@@ -854,9 +856,7 @@ class NativeApiProcessor(
             public final class FfmBindings implements Bindings {
                 private static final Linker LINKER = Linker.nativeLinker();
 
-                private static final class Holder {
             %singletons%
-                }
 
                 public static FfmBindings of(Backend backend) {
                     return switch (backend) {

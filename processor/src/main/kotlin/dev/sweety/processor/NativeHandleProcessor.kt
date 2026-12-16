@@ -52,7 +52,6 @@ class NativeHandleProcessor(
 
         val ann = AnnotationReaders.findAnnotation(decl, NativeHandle::class) ?: return
         val freeSymbol = AnnotationReaders.getString(ann, "freeSymbol")
-        val createSymbol = AnnotationReaders.getString(ann, "createSymbol")
         val cleanable = AnnotationReaders.getBoolean(ann, "cleanable", true)
 
         if (freeSymbol.isBlank()) {

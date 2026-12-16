@@ -51,7 +51,6 @@ class SumTypeKspProcessor(
         val simpleName = decl.simpleName.asString()
         val ann = AnnotationReaders.findAnnotation(decl, SumType::class) ?: return
         val generateMatch = AnnotationReaders.getBoolean(ann, "generateMatch", true)
-        val nativeStruct = AnnotationReaders.getBoolean(ann, "nativeStruct", false)
 
         // Find child subclasses/variants if declared as sealed class/interface
         val subclasses = decl.getSealedSubclasses().toList()

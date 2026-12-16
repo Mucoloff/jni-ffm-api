@@ -25,7 +25,7 @@ public final class SegmentPool {
     public SegmentPool(int defaultSize, int maxCapacity) {
         this.defaultSize = Math.max(1, defaultSize);
         this.maxCapacity = Math.max(1, maxCapacity);
-        this.stripes = new ConcurrentLinkedQueue[STRIPE_COUNT];
+        this.stripes = (ConcurrentLinkedQueue<MemorySegment>[]) new ConcurrentLinkedQueue<?>[STRIPE_COUNT];
         for (int i = 0; i < STRIPE_COUNT; i++) {
             this.stripes[i] = new ConcurrentLinkedQueue<>();
         }

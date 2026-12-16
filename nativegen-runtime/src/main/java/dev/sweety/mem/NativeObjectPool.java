@@ -32,7 +32,7 @@ public final class NativeObjectPool<T> {
         this.reset = reset;
         this.onDiscard = onDiscard;
         this.maxSize = Math.max(1, maxSize);
-        this.stripes = new ConcurrentLinkedQueue[STRIPE_COUNT];
+        this.stripes = (ConcurrentLinkedQueue<T>[]) new ConcurrentLinkedQueue<?>[STRIPE_COUNT];
         for (int i = 0; i < STRIPE_COUNT; i++) {
             this.stripes[i] = new ConcurrentLinkedQueue<>();
         }

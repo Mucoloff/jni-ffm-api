@@ -19,7 +19,8 @@ object Scaffold {
         return cabi.filter { it["op"] == null }
     }
 
-    private fun params(e: Map<String, Any?>) = (e["params"] as List<String>)
+    private fun params(e: Map<String, Any?>): List<String> =
+        (e["params"] as? List<*>)?.map { it.toString() }.orEmpty()
 
     // --- C++ --------------------------------------------------------------------------------
 

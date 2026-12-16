@@ -28,7 +28,6 @@ import dev.sweety.nativegen.spi.NativeShape
 import dev.sweety.nativegen.spi.NativeMethod as Method
 import dev.sweety.nativegen.spi.NativeType as Kind
 import java.util.ServiceLoader
-import java.lang.annotation.Annotation
 import java.nio.file.Files
 import java.nio.file.Path
 import java.lang.reflect.Proxy

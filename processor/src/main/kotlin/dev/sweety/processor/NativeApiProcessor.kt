@@ -49,7 +49,7 @@ class NativeApiProcessorProvider : SymbolProcessorProvider {
         NativeApiProcessor(environment.codeGenerator, environment.logger, environment.options)
 }
 
-private fun createCabi(value: String, critical: Boolean): Cabi {
+internal fun createCabi(value: String, critical: Boolean, fallible: Boolean = false): Cabi {
     return Proxy.newProxyInstance(
         Cabi::class.java.classLoader,
         arrayOf(Cabi::class.java)
@@ -57,13 +57,14 @@ private fun createCabi(value: String, critical: Boolean): Cabi {
         when (method.name) {
             "value" -> value
             "critical" -> critical
+            "fallible" -> fallible
             "annotationType" -> Cabi::class.java
             else -> null
         }
     } as Cabi
 }
 
-private fun createJni(thunk: String, critical: Boolean): Jni {
+internal fun createJni(thunk: String, critical: Boolean): Jni {
     return Proxy.newProxyInstance(
         Jni::class.java.classLoader,
         arrayOf(Jni::class.java)
@@ -77,6 +78,17 @@ private fun createJni(thunk: String, critical: Boolean): Jni {
     } as Jni
 }
 
+internal data class NativeApiSpec(
+    val ifaceName: String,
+    val pkg: String,
+    val coreType: String,
+    val names: List<String>,
+    val enums: List<String>,
+    val methods: List<Method>,
+    val holders: List<String>,
+    val coreModule: String,
+)
+
 @OptIn(KspExperimental::class)
 class NativeApiProcessor(
     private val codeGen: CodeGenerator,
@@ -86,17 +98,6 @@ class NativeApiProcessor(
 
     private var done = false
     private var rustExtras: List<String> = emptyList()
-
-    private data class NativeApiSpec(
-        val ifaceName: String,
-        val pkg: String,
-        val coreType: String,
-        val names: List<String>,
-        val enums: List<String>,
-        val methods: List<Method>,
-        val holders: List<String>,
-        val coreModule: String,
-    )
 
     private val collectedSpecs = mutableListOf<NativeApiSpec>()
 
@@ -142,7 +143,14 @@ class NativeApiProcessor(
     private fun handle(iface: KSClassDeclaration) {
         val pkg = iface.packageName.asString()
         val api = iface.getAnnotationsByType(NativeApi::class).first()
-        val enums = api.backendEnums.toList()
+        val configuredBackends = options["native.backends"]
+            ?.split(",")
+            ?.map { it.trim().uppercase() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+        val enums = api.backendEnums.toList().let { all ->
+            if (configuredBackends.isNullOrEmpty()) all else all.filter { it.uppercase() in configuredBackends }
+        }
         val coreType = api.coreType
         val names = enums.map { it.substring(0, 1).uppercase() + it.substring(1).lowercase() }
 
@@ -158,10 +166,12 @@ class NativeApiProcessor(
         }
 
         val ksFile = iface.containingFile
-        writeRawNatives(ksFile, pkg, jni)
-        names.forEachIndexed { i, n -> writeHolder(ksFile, pkg, "${n}Natives", enums[i], jni) }
-        writeBindings(ksFile, pkg, names, enums, both)
-        writeJniBindings(ksFile, pkg, names, enums, jni)
+        if (jni.isNotEmpty()) {
+            writeRawNatives(ksFile, pkg, jni)
+            names.forEachIndexed { i, n -> writeHolder(ksFile, pkg, "${n}Natives", enums[i], jni) }
+            writeJniBindings(ksFile, pkg, names, enums, jni)
+        }
+        writeBindings(ksFile, pkg, names, enums, both, hasJni = jni.isNotEmpty())
         writeFfmBindings(ksFile, pkg, names, enums, ffm)
 
         val coreModule = "crate::${coreType.lowercase()}::"
@@ -315,300 +325,72 @@ class NativeApiProcessor(
         m.cabi?.value ?: m.target ?: error("no C-ABI target for thunk ${m.name} (set @Strategy(target=...))")
 
     private fun writeAggregatedCppNative(path: String, specs: List<NativeApiSpec>) {
-        val cppSpecs = specs.filter { it.enums.contains("CPP") }
-        if (cppSpecs.isEmpty()) return
-
-        fun cParam(k: Kind) = when (k) {
-            Kind.PTR -> "void*"
-            Kind.LONG -> "int64_t"
-            Kind.INT -> "int32_t"
-            Kind.SHORT -> "int16_t"
-            Kind.BYTE -> "uint8_t"
-            Kind.DOUBLE -> "double"
-            Kind.FLOAT -> "float"
-            else -> error("cParam $k")
-        }
-        fun cRet(k: Kind) = when (k) {
-            Kind.VOID -> "void"
-            Kind.PTR -> "void*"
-            Kind.LONG -> "uint64_t"
-            Kind.INT -> "int32_t"
-            Kind.SHORT -> "int16_t"
-            Kind.BYTE -> "uint8_t"
-            Kind.DOUBLE -> "double"
-            Kind.FLOAT -> "float"
-            else -> error("cRet $k")
-        }
-        fun jniType(k: Kind) = when (k) {
-            Kind.PTR, Kind.LONG -> "jlong"
-            Kind.INT -> "jint"
-            Kind.SHORT -> "jshort"
-            Kind.BYTE -> "jbyte"
-            Kind.DOUBLE -> "jdouble"
-            Kind.FLOAT -> "jfloat"
-            Kind.BYTE_ARRAY -> "jbyteArray"
-            Kind.LONG_ARRAY -> "jlongArray"
-            Kind.VOID -> "void"
-        }
-        fun callArg(k: Kind, v: String) = when (k) {
-            Kind.PTR -> "reinterpret_cast<void*>($v)"
-            Kind.LONG -> "static_cast<int64_t>($v)"
-            Kind.INT -> "static_cast<int32_t>($v)"
-            Kind.SHORT -> "static_cast<int16_t>($v)"
-            Kind.BYTE -> "static_cast<uint8_t>($v)"
-            Kind.DOUBLE -> "static_cast<double>($v)"
-            Kind.FLOAT -> "static_cast<float>($v)"
-            else -> error("callArg $k")
-        }
-        fun sig(symbol: String, ret: Kind, params: List<Kind>, named: Boolean) =
-            "${cRet(ret)} $symbol(${params.mapIndexed { i, k -> cParam(k) + if (named) " p$i" else "" }.joinToString(", ")})"
-
-        fun plainThunk(m: Method): String {
-            val params = m.params.mapIndexed { i, k -> "${jniType(k)} p$i" }
-            val args = m.params.mapIndexed { i, k -> callArg(k, "p$i") }.joinToString(", ")
-            val head = "${jniType(m.ret)} ${m.jni!!.thunk}(JNIEnv*, jclass${if (params.isEmpty()) "" else ", " + params.joinToString(", ")}) {"
-            val call = "${targetOf(m)}($args)"
-            val stmt = when (m.ret) {
-                Kind.VOID -> "$call;"
-                Kind.PTR -> "return reinterpret_cast<jlong>($call);"
-                else -> "return static_cast<${jniType(m.ret)}>($call);"
-            }
-            return "    $head $stmt }"
-        }
-
-        fun lifecycle(m: Method, core: String): String {
-            val head = "${sig(m.cabi!!.value, m.ret, m.params, true)} {"
-            val body = when (m.core!!) {
-                dev.sweety.nativeapi.Core.Op.NEW -> "return new $core();"
-                dev.sweety.nativeapi.Core.Op.FREE -> "delete static_cast<$core*>(p0);"
-                dev.sweety.nativeapi.Core.Op.UPDATE -> "static_cast<$core*>(p0)->update(static_cast<const uint8_t*>(p1), p2);"
-                dev.sweety.nativeapi.Core.Op.DIGEST -> "return static_cast<const $core*>(p0)->digest();"
-                dev.sweety.nativeapi.Core.Op.RESET -> "static_cast<$core*>(p0)->reset();"
-                dev.sweety.nativeapi.Core.Op.HASH -> "return $core::hash(static_cast<const uint8_t*>(p0), p1);"
-            }
-            return "$head $body }"
-        }
-
-        fun thunk(m: Method): String = if (m.customId == null) plainThunk(m)
-        else (nativeShapes.firstOrNull { it.handles(m.customId!!, "cpp") }
-            ?: error("no NativeShape for id '${m.customId}' (cpp)")).emitThunk(m, "cpp")
-
-        val sb = StringBuilder()
-        sb.appendLine("// Generated from @NativeApi by NativeApiProcessor. Do not edit.")
-        sb.appendLine("#include <jni.h>")
-        sb.appendLine("#include <cstddef>")
-        sb.appendLine("#include <cstdint>")
-
-        val coreTypes = cppSpecs.flatMap { spec ->
-            spec.methods.filter { it.cabi != null && it.core != null }.map { spec.coreType }
-        }.distinct()
-        for (ct in coreTypes) {
-            sb.appendLine("#include \"${ct.lowercase()}.hpp\"")
-        }
-        sb.appendLine()
-
-        val allCabi = cppSpecs.flatMap { it.methods.filter { m -> m.cabi != null } }.distinctBy { it.cabi!!.value }
-        sb.appendLine("extern \"C\" {")
-        allCabi.forEach { sb.appendLine("${sig(it.cabi!!.value, it.ret, it.params, false)};") }
-        sb.appendLine("}").appendLine()
-
-        sb.appendLine("extern \"C\" {")
-        for (spec in cppSpecs) {
-            spec.methods.filter { it.cabi != null && it.core != null }
-                .forEach { sb.appendLine(lifecycle(it, spec.coreType)) }
-        }
-        sb.appendLine("}").appendLine()
-
-        sb.appendLine("namespace {")
-        val allJni = cppSpecs.flatMap { it.methods.filter { m -> m.jni != null } }.distinctBy { it.jni!!.thunk }
-        allJni.forEach { sb.appendLine(thunk(it)) }
-        sb.appendLine()
-
-        for (spec in cppSpecs) {
-            val cppIdx = spec.enums.indexOf("CPP")
-            val holder = spec.holders[cppIdx]
-            val specJni = spec.methods.filter { it.jni != null }
-            val tableVar = "kRegistrations_${spec.ifaceName}"
-            val holderVar = "kHolder_${spec.ifaceName}"
-            sb.appendLine("    const char* $holderVar = \"$holder\";")
-            sb.appendLine("    const JNINativeMethod ${tableVar}[] = {")
-            specJni.forEach { sb.appendLine("        {const_cast<char*>(\"${it.name}\"), const_cast<char*>(\"${it.jniSig()}\"), reinterpret_cast<void*>(${it.jni!!.thunk})},") }
-            sb.appendLine("    };")
-        }
-        sb.appendLine("} // namespace").appendLine()
-
-        sb.appendLine("extern \"C\" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {")
-        sb.appendLine("    JNIEnv* env = nullptr;")
-        sb.appendLine("    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_24) != JNI_OK) return -1;")
-        for (spec in cppSpecs) {
-            val tableVar = "kRegistrations_${spec.ifaceName}"
-            val holderVar = "kHolder_${spec.ifaceName}"
-            val specJni = spec.methods.filter { it.jni != null }
-            if (specJni.isNotEmpty()) {
-                sb.appendLine("    {")
-                sb.appendLine("        jclass cls = env->FindClass($holderVar);")
-                sb.appendLine("        if (!cls) return -1;")
-                sb.appendLine("        if (env->RegisterNatives(cls, $tableVar, sizeof($tableVar) / sizeof(${tableVar}[0])) < 0) return -1;")
-                sb.appendLine("    }")
-            }
-        }
-        sb.appendLine("    return JNI_VERSION_24;")
-        sb.appendLine("}")
-
+        val code = emitCppNative(specs, nativeShapes, ::targetOf)
+        if (code.isEmpty()) return
         val out = Path.of(path)
         out.parent?.let { Files.createDirectories(it) }
-        Files.writeString(out, sb.toString())
+        Files.writeString(out, code)
         logger.warn("wrote C++ native: $out")
     }
 
     private fun writeAggregatedRustNative(path: String, specs: List<NativeApiSpec>, extras: List<String>) {
-        val rustSpecs = specs.filter { it.enums.contains("RUST") }
-        if (rustSpecs.isEmpty() && extras.isEmpty()) return
-
-        fun jniType(k: Kind) = when (k) {
-            Kind.PTR, Kind.LONG -> "jlong"
-            Kind.INT -> "jint"
-            Kind.SHORT -> "jshort"
-            Kind.BYTE -> "jbyte"
-            Kind.DOUBLE -> "jdouble"
-            Kind.FLOAT -> "jfloat"
-            else -> error("rust jni type $k")
-        }
-        fun callArg(k: Kind, v: String) = when (k) {
-            Kind.PTR -> "$v as *mut c_void"
-            Kind.LONG -> "$v as usize"
-            Kind.INT -> "$v as i32"
-            Kind.SHORT -> "$v as i16"
-            Kind.BYTE -> "$v as u8"
-            Kind.DOUBLE -> "$v as f64"
-            Kind.FLOAT -> "$v as f32"
-            else -> error("rust arg $k")
-        }
-
-        fun lifecycle(m: Method, core: String, coreModule: String): String {
-            val s = m.cabi!!.value
-            return when (m.core!!) {
-                dev.sweety.nativeapi.Core.Op.NEW ->
-                    "#[no_mangle] pub extern \"C\" fn $s() -> *mut c_void { Box::into_raw(Box::new($core::new())) as *mut c_void }"
-                dev.sweety.nativeapi.Core.Op.FREE ->
-                    "#[no_mangle] pub unsafe extern \"C\" fn $s(h: *mut c_void) { if !h.is_null() { drop(Box::from_raw(h as *mut $core)); } }"
-                dev.sweety.nativeapi.Core.Op.UPDATE ->
-                    "#[no_mangle] pub unsafe extern \"C\" fn $s(h: *mut c_void, data: *mut c_void, len: usize) { let fnv = &mut *(h as *mut $core); if !data.is_null() && len != 0 { fnv.update(std::slice::from_raw_parts(data as *const u8, len)); } }"
-                dev.sweety.nativeapi.Core.Op.DIGEST ->
-                    "#[no_mangle] pub unsafe extern \"C\" fn $s(h: *mut c_void) -> u64 { (*(h as *const $core)).digest() }"
-                dev.sweety.nativeapi.Core.Op.RESET ->
-                    "#[no_mangle] pub unsafe extern \"C\" fn $s(h: *mut c_void) { (*(h as *mut $core)).reset(); }"
-                dev.sweety.nativeapi.Core.Op.HASH ->
-                    "#[no_mangle] pub unsafe extern \"C\" fn $s(data: *mut c_void, len: usize) -> u64 { if data.is_null() || len == 0 { $core::hash(&[]) } else { $core::hash(std::slice::from_raw_parts(data as *const u8, len)) } }"
-            }
-        }
-
-        fun plainThunk(m: Method): String {
-            val sigParams = m.params.mapIndexed { i, k -> ", p$i: ${jniType(k)}" }.joinToString("")
-            val args = m.params.mapIndexed { i, k -> callArg(k, "p$i") }.joinToString(", ")
-            val (arrow, wl, wr) = when (m.ret) {
-                Kind.VOID -> Triple("", "", "")
-                else -> Triple(" -> ${jniType(m.ret)}", "", " as ${jniType(m.ret)}")
-            }
-            return "unsafe extern \"system\" fn ${m.jni!!.thunk}(_e: JNIEnv, _c: JClass$sigParams)$arrow { $wl${targetOf(m)}($args)$wr }"
-        }
-
-        fun thunk(m: Method): String = if (m.customId == null) plainThunk(m)
-        else (nativeShapes.firstOrNull { it.handles(m.customId!!, "rust") }
-            ?: error("no NativeShape for id '${m.customId}' (rust)")).emitThunk(m, "rust")
-
-        val sb = StringBuilder()
-        sb.appendLine("// Generated from @NativeApi by NativeApiProcessor. Do not edit.")
-        sb.appendLine("use jni::objects::{JByteArray, JClass, JLongArray, ReleaseMode};")
-        sb.appendLine("use jni::sys::{jbyte, jshort, jint, jlong, jfloat, jdouble, jlongArray, JNI_VERSION_24};")
-        sb.appendLine("use jni::{JNIEnv, JavaVM, NativeMethod};")
-        sb.appendLine("use std::os::raw::c_void;")
-
-        for (spec in rustSpecs) {
-            if (spec.methods.any { it.cabi != null && it.core != null }) {
-                sb.appendLine("use ${spec.coreModule}${spec.coreType};")
-            }
-        }
-        sb.appendLine("use crate::cabi::*;")
-        sb.appendLine()
-
-        for (spec in rustSpecs) {
-            spec.methods.filter { it.cabi != null && it.core != null }
-                .forEach { sb.appendLine(lifecycle(it, spec.coreType, spec.coreModule)) }
-        }
-        sb.appendLine()
-
-        val allJni = rustSpecs.flatMap { it.methods.filter { m -> m.jni != null } }.distinctBy { it.jni!!.thunk }
-        allJni.forEach { sb.appendLine(thunk(it)) }
-        sb.appendLine()
-
-        for (spec in rustSpecs) {
-            val rustIdx = spec.enums.indexOf("RUST")
-            val holder = spec.holders[rustIdx]
-            val specJni = spec.methods.filter { it.jni != null }
-            val regFn = "registrations_${spec.ifaceName}"
-            val holderConst = "HOLDER_CLASS_${spec.ifaceName}"
-            sb.appendLine("const $holderConst: &str = \"$holder\";")
-            sb.appendLine("fn $regFn() -> [NativeMethod; ${specJni.size}] {")
-            sb.appendLine("    [")
-            specJni.forEach { sb.appendLine("        NativeMethod { name: \"${it.name}\".into(), sig: \"${it.jniSig()}\".into(), fn_ptr: ${it.jni!!.thunk} as *mut c_void },") }
-            sb.appendLine("    ]")
-            sb.appendLine("}")
-            sb.appendLine()
-        }
-
-        sb.appendLine("#[no_mangle]")
-        sb.appendLine("pub extern \"system\" fn JNI_OnLoad(vm: JavaVM, _r: *mut c_void) -> jint {")
-        sb.appendLine("    let mut env = match vm.get_env() { Ok(e) => e, Err(_) => return -1 };")
-        for (spec in rustSpecs) {
-            val regFn = "registrations_${spec.ifaceName}"
-            val holderConst = "HOLDER_CLASS_${spec.ifaceName}"
-            val specJni = spec.methods.filter { it.jni != null }
-            if (specJni.isNotEmpty()) {
-                sb.appendLine("    {")
-                sb.appendLine("        let cls = match env.find_class($holderConst) { Ok(c) => c, Err(_) => return -1 };")
-                sb.appendLine("        if env.register_native_methods(&cls, &$regFn()).is_err() { return -1; }")
-                sb.appendLine("    }")
-            }
-        }
-        sb.appendLine("    JNI_VERSION_24 as jint")
-        sb.appendLine("}")
-
-        if (extras.isNotEmpty()) {
-            sb.appendLine()
-            extras.forEach { sb.appendLine(it).appendLine() }
-        }
-
+        val code = emitRustNative(specs, extras, nativeShapes, ::targetOf)
+        if (code.isEmpty()) return
         val out = Path.of(path)
         out.parent?.let { Files.createDirectories(it) }
-        Files.writeString(out, sb.toString())
+        Files.writeString(out, code)
         logger.warn("wrote Rust native: $out")
     }
 
-    private fun writeBindings(ksFile: KSFile?, pkg: String, names: List<String>, enums: List<String>, common: List<Method>) {
-        val jniCases = enums.indices.joinToString("\n") {
-            "            case ${enums[it]} -> JniBindings.of(backend);"
-        }
-        val ffmCases = enums.indices.joinToString("\n") {
-            "            case ${enums[it]} -> FfmBindings.of(backend);"
-        }
-        val dualCases = enums.indices.joinToString("\n") {
-            "            case ${enums[it]} -> {\n" +
-                    "                try {\n" +
-                    "                    yield FfmBindings.of(backend);\n" +
-                    "                } catch (Throwable ignored) {\n" +
-                    "                    yield JniBindings.of(backend);\n" +
-                    "                }\n" +
-                    "            }"
-        }
-        write(
-            ksFile, pkg, "Bindings", "java", BINDINGS_IFACE
+    private fun writeBindings(
+        ksFile: KSFile?,
+        pkg: String,
+        names: List<String>,
+        enums: List<String>,
+        common: List<Method>,
+        hasJni: Boolean,
+    ) {
+        val body = if (hasJni) {
+            val jniCases = enums.indices.joinToString("\n") {
+                "            case ${enums[it]} -> JniBindings.of(backend);"
+            }
+            val ffmCases = enums.indices.joinToString("\n") {
+                "            case ${enums[it]} -> FfmBindings.of(backend);"
+            }
+            val dualCases = enums.indices.joinToString("\n") {
+                "            case ${enums[it]} -> {\n" +
+                        "                try {\n" +
+                        "                    yield FfmBindings.of(backend);\n" +
+                        "                } catch (Throwable ignored) {\n" +
+                        "                    yield JniBindings.of(backend);\n" +
+                        "                }\n" +
+                        "            }"
+            }
+            BINDINGS_IFACE
                 .replace("%pkg%", pkg)
                 .replace("%jniCases%", jniCases)
                 .replace("%ffmCases%", ffmCases)
                 .replace("%dualCases%", dualCases)
                 .replace("%methods%", join(common) { "    ${it.segmentReturn()} ${it.name}(${it.segmentParams()});" })
-        )
+        } else {
+            """
+            package $pkg;
+
+            import dev.sweety.Backend;
+            import dev.sweety.Binding;
+
+            // Generated by NativeApiProcessor. Do not edit. FFM-only surface (no @Jni methods declared).
+            public interface Bindings {
+                static Bindings of(Binding binding, Backend backend) {
+                    return switch (binding) {
+                        case JNI -> throw new UnsupportedOperationException("No @Jni methods declared");
+                        case FFM, DUAL -> FfmBindings.of(backend);
+                    };
+                }
+            }
+            """.trimIndent() + "\n"
+        }
+        write(ksFile, pkg, "Bindings", "java", body)
     }
 
     private fun writeEngineBase(ksFile: KSFile?, pkg: String, engine: EngineData, common: List<Method>) {
@@ -728,7 +510,7 @@ class NativeApiProcessor(
             return null
         }
         val jni = jniAnn?.let { createJni(it.thunk, it.critical) }
-        val cabi = cabiAnn?.let { createCabi(it.value, it.critical) }
+        val cabi = cabiAnn?.let { createCabi(it.value, it.critical, it.fallible) }
 
         val retPtr = fn.getAnnotationsByType(Ptr::class).any()
         val ret = classify(fn, fn.returnType, retPtr)
@@ -874,7 +656,7 @@ class NativeApiProcessor(
                 private static MethodHandle down(SymbolLookup lib, String name, FunctionDescriptor fd, boolean critical) {
                     MemorySegment sym = lib.find(name).orElseThrow(() -> new IllegalStateException("missing symbol " + name));
                     return critical
-                            ? LINKER.downcallHandle(sym, fd, Linker.Option.critical(true))
+                            ? LINKER.downcallHandle(sym, fd, Linker.Option.critical(false))
                             : LINKER.downcallHandle(sym, fd);
                 }
 

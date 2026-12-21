@@ -15,4 +15,7 @@ public @interface Cabi {
 
     /** Opt-in to Panama FFM Linker.Option.critical(false) for zero-lock/no-alloc/no-unwind C targets. */
     boolean critical() default false;
+
+    /** Opt-in to Rust-style error handling: returns int32_t CabiStatus and writes real result to out-pointer. */
+    boolean fallible() default false;
 }
